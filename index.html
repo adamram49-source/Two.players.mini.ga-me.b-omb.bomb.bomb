@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>משחק הפצצות – סנכרון לשני שחקנים</title>
+<style>
+/* ================= רקע כללי ================= */
+body {
+  font-family: Arial, sans-serif;
+  margin:0;
+  background: radial-gradient(circle at top, #1e293b, #020617);
+  color:white;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  height:100vh;
+  overflow:hidden;
+  text-align:center;
+}
+
+/* ================= מסכים ================= */
+.screen { display:none; text-align:center; }
+.active { display:block; animation:fadeIn 0.5s ease; }
+
+@keyframes fadeIn {
+  from {opacity:0; transform:scale(0.95);} 
+  to {opacity:1; transform:scale(1);} 
+}
+
+/* ================= כפתורים ================= */
+button {
+  padding:12px 20px;
+  margin:10px;
+  font-size:16px;
+  border-radius:12px;
+  border:none;
+  cursor:pointer;
+  background: linear-gradient(45deg, #38bdf8, #6366f1);
+  color:white;
+  transition: transform 0.2s, box-shadow 0.2s, filter 0.2s;
+}
+
+button:hover {
+  transform:scale(1.05);
+  box-shadow:0 0 15px #38bdf8;
+  filter:brightness(1.1);
+}
+
+/* ================= שדות קלט ================= */
+input {
+  padding:10px;
+  font-size:16px;
+  border-radius:10px;
+  border:none;
+  margin:5px;
+  text-align:center;
+}
+
+/* ================= לוח המשחק ================= */
+.board {
+  display:grid;
+  grid-template-columns:repeat(3,80px);
+  grid-template-rows:repeat(6,80px);
+  gap:10px;
+  justify-content:center;
+  margin:20px auto;
+  position:relative;
+}
+
+.divider {
+  position:absolute;
+  top:50%;
+  left:0;
+  right:0;
+  height:4px;
+  background:white;
+  transform:translateY(-50%);
+}
+
+/* ================= עיגולים ================= */
+.circle {
+  width:80px;
+  height:80px;
+  border-radius:50%;
+  background:#38bdf8;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:24px;
+  cursor:pointer;
+  transition: transform 0.3s, background 0.3s, opacity 0.3s, box-shadow 0.3s;
+}
+
+.circle:hover {
+  transform:scale(1.1);
+  box-shadow:0 0 10px #fff;
+}
+
+.circle.hidden {
+  background:#1e293b;
+  cursor:default;
+  opacity:0.4;
+}
+
+.circle.hit {
+  background:#ef4444;
+  animation:explode 0.4s ease;
+  box-shadow:0 0 15px #f87171;
+}
+
+.circle.safe {
+  background:#22c55e;
+  animation:pop 0.3s ease;
+  box-shadow:0 0 10px #4ade80;
+}
+
+@keyframes explode {
+  0% { transform:scale(1); }
+  50% { transform:scale(1.4) rotate(10deg); }
+  100% { transform:scale(1); }
+}
+
+@keyframes pop {
+  0% { transform:scale(0.5); }
+  100% { transform:scale(1); }
+}
+
+/* ================= לבבות ================= */
+.hearts {
+  font-size:22px;
+  margin:10px;
+}
+
+/* ================= קונפטי ================= */
+.confetti {
+  position:fixed;
+  width:10px;
+  height:10px;
+  background:red;
+  top:-10px;
+  animation:fall 3s linear forwards;
+}
+
+@keyframes fall {
+  to { transform:translateY(110vh) rotate(720deg); opacity:0; }
+}
+
+/* ================= מסכים נוספים ================= */
+#homeScreen, #nameScreen { margin-top:50px; }
+.hidden { display:none; }
+
+</style>
+</head>
+<body>
+
+<!-- ================= מסך בית ================= -->
+<div id="homeScreen" class="screen active">
+  <h1>🎮 משחק הפצצות</h1>
+  <button id="createBtn">פתח משחק</button><br>
+  <input id="codeInput" placeholder="הכנס קוד משחק">
+  <button id="joinBtn">הצטרף למשחק</button>
+</div>
+
+<!-- ================= מסך שמות ================= -->
+<div id="nameScreen" class="screen">
+  <h2>כתוב את השם שלך</h2>
+  <input id="nameInput" placeholder="השם שלך">
+  <button id="saveNameBtn">אישור</button>
+  <div id="waitText"></div>
+</div>
+
+<!-- ================= מסך בחירת פצצות ================= -->
+<div id="placement" class="screen">
+  <h2 id="placementTitle"></h2>
+  <p>בחרו בדיוק 3 עיגולים בצד שלך</p>
+  <div class="board" id="placementBoard">
+    <div class="divider"></div>
+  </div>
+  <button onclick="confirmPlacement()">אישור בחירה</button>
+</div>
+
+<!-- ================= מסך הקרב ================= -->
+<div id="game" class="screen">
+  <div class="hearts" id="hearts"></div>
+  <h2 id="turnText"></h2>
+  <div class="board" id="gameBoard">
+    <div class="divider"></div>
+  </div>
+  <h1 id="resultText"></h1>
+  <button onclick="goHome()">חזרה למסך הבית</button>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-app.js";
+import { getDatabase, ref, set, get, onValue, update, push } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDbVZzj32b-M4MYHxSfs778kdAoFIHH36Q",
+  authDomain: "players-bomb-game.firebaseapp.com",
+  projectId: "players-bomb-game",
+  storageBucket: "players-bomb-game.appspot.com",
+  messagingSenderId: "333406815581",
+  appId: "1:333406815581:web:999afa655a8752c2de54b4",
+  measurementId: "G-XEX1YF9D2W"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
+// =====================================================
+// ================= משתנים גלובליים ===================
+// =====================================================
+let playerId = '';
+let roomId = '';
+let playersData = {};
+let currentPlayer = 1;
+let players = ["",""];
+let bombs = {1:[],2:[]};
+let hearts = {1:3,2:3};
+let turn = 1;
+let revealed = [];
+let gameEnded = false;
+
+// =====================================================
+// ================= ניווט בין מסכים ==================
+function show(id){
+  document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+
+// =====================================================
+// ================= מסך בית ==========================
+const createBtn = document.getElementById('createBtn');
+const joinBtn = document.getElementById('joinBtn');
+const codeInput = document.getElementById('codeInput');
+const nameInput = document.getElementById('nameInput');
+const saveNameBtn = document.getElementById('saveNameBtn');
+const waitText = document.getElementById('waitText');
+
+createBtn.onclick = async ()=>{
+  roomId = Math.random().toString(36).substring(2,8).toUpperCase();
+  playerId = '1';
+  await set(ref(db, `rooms/${roomId}`), {players: {1:'',2:''}, bombs: {1:[],2:[]}, hearts:{1:3,2:3}, turn:1, revealed:[], ready:{1:false,2:false}});
+  show('nameScreen');
+  waitText.innerText = `קוד המשחק שלך: ${roomId}. מחכה לשחקן שני...`;
+};
+
+joinBtn.onclick = async ()=>{
+  roomId = codeInput.value.toUpperCase();
+  const snapshot = await get(ref(db, `rooms/${roomId}`));
+  if(!snapshot.exists()){
+    alert('חדר לא קיים');
+    return;
+  }
+  playerId = '2';
+  show('nameScreen');
+  waitText.innerText = 'מחכה לשחקן ראשון...';
+};
+
+// ================= שמירת שם והתחלת המשחק =================
+saveNameBtn.onclick = async ()=>{
+  playersData[playerId] = nameInput.value || `שחקן ${playerId}`;
+  await update(ref(db, `rooms/${roomId}/players`), {[playerId]: playersData[playerId]});
+  show('placement');
+  players = Object.values(playersData);
+  renderPlacement();
+};
+
+// =====================================================
+// ================= אפקט קונפטי =======================
+function confettiBurst(){
+  for(let i=0;i<60;i++){
+    const c=document.createElement('div');
+    c.className='confetti';
+    c.style.left=Math.random()*100+'vw';
+    c.style.background=`hsl(${Math.random()*360},100%,50%)`;
+    c.style.animationDuration=2+Math.random()*2+'s';
+    document.body.appendChild(c);
+    setTimeout(()=>c.remove(),4000);
+  }
+}
+
+// =====================================================
+// ================= ציור לוח בחירת פצצות ==============
+function renderPlacement(){
+  document.getElementById('placementTitle').innerText=
+    `${players[currentPlayer]} - בחר 3 פצצות בצד שלך`;
+
+  const board=document.getElementById('placementBoard');
+  board.innerHTML='<div class="divider"></div>';
+
+  for(let i=0;i<18;i++){
+    const c=document.createElement('div');
+    c.className='circle';
+    const isTopHalf=i<9;
+    const mySide=(currentPlayer===1&&!isTopHalf)||(currentPlayer===2&&isTopHalf);
+
+    if(mySide){
+      c.onclick=()=>toggleBomb(i,c);
+      if(bombs[currentPlayer].includes(i)) c.innerText='❌';
+    } else {
+      c.classList.add('hidden');
+    }
+    board.appendChild(c);
+  }
+}
+
+// ================= בחירת פצצה ========================
+function toggleBomb(i,el){
+  const arr=bombs[currentPlayer];
+  if(arr.includes(i)){
+    arr.splice(arr.indexOf(i),1);
+    el.innerText='';
+  }
+  else if(arr.length<3){
+    arr.push(i);
+    el.innerText='❌';
+  }
+}
+
+// ================= אישור פצצות =======================
+function confirmPlacement(){
+  if(bombs[currentPlayer].length!==3){
+    alert('צריך לבחור בדיוק 3 פצצות');
+    return;
+  }
+  if(currentPlayer===1){
+    currentPlayer=2;
+    renderPlacement();
+  } else {
+    startBattle();
+  }
+}
+
+// ================= התחלת קרב =========================
+function startBattle(){
+  turn = 1;
+  revealed=[];
+  gameEnded=false;
+  document.getElementById('resultText').innerText='';
+  renderBattle();
+  show('game');
+}
+
+// ================= ציור לוח הקרב =====================
+function renderBattle(){
+  document.getElementById('turnText').innerText=
+    gameEnded ? '' : `תור: ${players[turn]}`;
+
+  document.getElementById('hearts').innerText=
+    `❤️ ${players[1]}: ${hearts[1]} | ❤️ ${players[2]}: ${hearts[2]}`;
+
+  const board=document.getElementById('gameBoard');
+  board.innerHTML='<div class="divider"></div>';
+
+  for(let i=0;i<18;i++){
+    const c=document.createElement('div');
+    c.className='circle';
+    const isTopHalf=i<9;
+    const enemySide=(turn===1&&isTopHalf)||(turn===2&&!isTopHalf);
+
+    if(revealed.includes(i)){
+      if(bombs[1].includes(i)||bombs[2].includes(i)){
+        c.classList.add('hit');
+        c.innerText='💥';
+      } else {
+        c.classList.add('safe');
+        c.innerText='✔';
+      }
+      c.classList.add('hidden');
+    }
+    else if(enemySide && !gameEnded){
+      c.onclick=()=>attack(i);
+    }
+    else{
+      c.classList.add('hidden');
+    }
+
+    board.appendChild(c);
+  }
+}
+
+// ================= התקפה =============================
+function attack(i){
+  if(revealed.includes(i) || gameEnded) return;
+  const enemy = turn===1 ? 2 : 1;
+  revealed.push(i);
+  if(bombs[enemy].includes(i)){
+    hearts[turn]--;
+  }
+
+  if(hearts[turn]<=0){
+    gameEnded=true;
+    document.getElementById('resultText').innerText=`🎉 ${players[enemy]} ניצח!`;
+    confettiBurst();
+    renderBattle();
+    return;
+  }
+  turn=enemy;
+  renderBattle();
+}
+
+// ================= חזרה הביתה ========================
+function goHome(){
+  bombs={1:[],2:[]};
+  hearts={1:3,2:3};
+  revealed=[];
+  gameEnded=false;
+  document.getElementById('resultText').innerText='';
+  show('homeScreen');
+}
+
+</script>
+</body>
+</html>
